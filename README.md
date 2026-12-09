@@ -7,10 +7,12 @@
 
 [![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207%2B-blue.svg)](https://microsoft.com/powershell)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20%7C%20Server-lightgrey.svg)](https://microsoft.com/windows)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![License: Free Non-Commercial](https://img.shields.io/badge/License-Free%20Non--Commercial-red.svg)](LICENSE)
 [![Status: Production](https://img.shields.io/badge/Status-Production%20Ready-brightgreen.svg)]()
 
 **WinSentinel** is an automated audit, telemetry de-bloat, and hardware hardening suite for **Windows 11, 10, and Windows Server (2019/2022/2025)**. It eliminates invasive OS diagnostics, background microphone/voice interception hooks, silent Store pushes, and manufacturer companion apps without breaking Windows Updates or core drivers.
+
+> **Non-Commercial Use Only:** Provided free of charge strictly for personal, educational, academic research, and internal non-commercial defensive operations under the [CROW INNOVATIONS Non-Commercial Software License](LICENSE). Commercial use, paid consulting, MSSP deployment, or commercial redistribution is prohibited without prior written approval.
 
 ---
 
@@ -89,5 +91,10 @@ Run WinSentinel programmatically across individual endpoints, Active Directory G
 
 ---
 
-## 📄 License
-This project is open-source under the [GNU General Public License v3.0 (GPL v3)](LICENSE). Maintained by [CROW Innovations](https://github.com/CROWInnovations).
+## 📄 License & Non-Commercial Terms
+
+Licensed under the **[CROW INNOVATIONS Non-Commercial Software License](LICENSE)**:
+* **Permitted (Free Non-Commercial Applications):** Personal endpoint defense, educational use, academic/security research, and internal non-commercial defensive or forensic operations.
+* **Prohibited Without Written Approval:** Commercial products/services, paid consulting engagements, Managed Security Service Provider (MSSP) offerings, fee-based training, resale, or commercial redistribution.
+
+For commercial licensing inquiries, visit [CROW Innovations](https://crowinnovations.com). Maintained by [CROW Innovations](https://github.com/CROWInnovations).

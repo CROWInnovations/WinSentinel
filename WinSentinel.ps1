@@ -70,7 +70,7 @@
 .NOTES
     Author:       WinSentinel Contributors
     Copyright:    Copyright (C) 2026 CROW Innovations
-    License:      GNU General Public License v3.0 (GPL-3.0-or-later)
+    License:      CROW INNOVATIONS Non-Commercial Software License
     Version:      2.1.1
     Requirements: PowerShell 5.1 or PowerShell 7+ running on Windows 10, 11, or Server.
 #>
