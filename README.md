@@ -21,9 +21,9 @@
 | Component / Service | Threat Category | What It Tracks & Records | Destination / Recipient | Deep Dive |
 | :--- | :--- | :--- | :--- | :--- |
 | **`DiagTrack`** | OS Telemetry | System crashes, app usage, hardware IDs, OS events | Microsoft (`v10.events.data.microsoft.com`) | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#1-connected-user-experiences-and-telemetry-diagtrack) |
-| **`CompatTelRunner.exe`** | Disk Scanner | Full storage drive scan; executable hashes & driver inventory | Microsoft (Appraiser Backend) | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#1-microsoft-compatibility-appraiser-compattelrunnerexe) |
-| **`DPS` / `PcaSvc`** | Crash & Hang Logging | Monitored binary execution events, crash frequency, app hangs | Microsoft (Diagnostics Engine) | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#2-diagnostic-policy-service-dps) |
-| **`wsqmcons.exe` (CEIP)** | Hardware Profiling | USB peripheral serials/IDs, device connection timestamps | Microsoft (CEIP Servers) | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#2-customer-experience-improvement-program-ceip--wsqmconsexe) |
+| **`CompatTelRunner.exe`** | Disk Scanner | Full storage drive scan (`Appraiser`, `Exp`, `MareBackup`); executable hashes & driver inventory | Microsoft (Appraiser Backend) | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#1-microsoft-compatibility-appraiser-compattelrunnerexe) |
+| **`DPS` / `PcaSvc`** | Crash & Hang Logging | Monitored binary execution events, crash frequency, app hangs (`PcaPatchDbTask`) | Microsoft (Diagnostics Engine) | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#2-diagnostic-policy-service-dps) |
+| **`wsqmcons.exe` / `dmclient.exe`** | Hardware & SIUF Telemetry | USB peripheral IDs, connection timestamps, background feedback/diagnostic uploads | Microsoft (CEIP / SIUF Servers) | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#2-customer-experience-improvement-program-ceip--wsqmconsexe--siuf-feedback-dmclientexe) |
 | **`DMRClient.exe`** | Companion Retrieval | Hardware IDs of connected monitors/peripherals to auto-push apps | Microsoft (`dmd.metaservices.microsoft.com`) | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#1-device-metadata-retrieval-client-dmrclientexe) |
 | **`LGMonitorApp`** | OEM Companion App | Monitor telemetry, firmware status, display metrics | LG Electronics Servers | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#vector-3-device-metadata-retrieval--silent-companion-bloatware) |
 | **`ContentDeliveryManager`** | Ad & App Push Engine | Ad impressions, user click engagement, Start menu clicks | Microsoft (Cloud Content Relay) | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#4-content-delivery-manager--scoobe-prompts) |
@@ -36,7 +36,8 @@
 | **`NahimicService`** | Audio Processing Object | Core Audio playback and microphone capture endpoint streams | A-Volute / SteelSeries Servers | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#3-nahimic-audio-engine-nahimicservice) |
 | **`MSI Center` / Services** | OEM System Telemetry | Hardware temperatures, voltages, running game titles, UUID | Micro-Star International (MSI) | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#3-threat-vector-quick-reference-matrix) |
 | **`SteelSeries GG` (Moments)** | Screen / Audio Capture | Continuous screen recording buffer and audio capture | SteelSeries Analytics Servers | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#3-threat-vector-quick-reference-matrix) |
-| **`CrossDeviceResume.exe`** | Cross-Device Sync | Syncs clipboard text, SMS history, call logs, phone notifications | Microsoft Cloud Relay | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#1-phone-link--cross-device-host) |
+| **`CrossDeviceResume.exe`** | Cross-Device Sync | Syncs clipboard text, OneDrive resume state, SMS/call notifications (`CDP`) | Microsoft Cloud Relay | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#1-phone-link--cross-device-resume-host) |
+| **`WindowsAI` / Snapshots** | AI Data Analysis | Local AI data analysis and snapshot capture policies | Local AI / Microsoft Cloud | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#3-threat-vector-quick-reference-matrix) |
 | **Edge Startup Boost** | Browser Preloader | Browser session tokens, background extensions, navigation logs | Microsoft Edge Analytics | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#2-microsoft-edge-startup-boost--autolaunch) |
 | **Ad-Supported Appx Bloat** | Sponsored Apps | Usage metrics and ad impressions (Solitaire, BingTranslator, etc.) | Microsoft & Partner Ad Networks | [Read](WINDOWS-11-TELEMETRY-AUDIT.md#3-threat-vector-quick-reference-matrix) |
 
@@ -47,11 +48,11 @@
 1. Right-click **`Run-WinSentinel.bat`** and select **"Run as administrator"**.
 2. Select your desired operation from the console menu:
    * **`[1]` Non-Destructive System Audit:** Scans your system and calculates a Hardening Compliance Score (0%–100%) without changing settings.
-   * **`[2]` Full System Hardening & Bloatware Purge:** Executes complete lockdown across all 12 vectors with safety backup.
-   * **`[3]` Anti-Bloat Lockdown:** Blocks future silent Store installs, Cloud Consumer features, and device companion apps.
+   * **`[2]` Full System Hardening & Bloatware Purge:** Executes complete lockdown across all 15 vectors with safety backup.
+   * **`[3]` Anti-Bloat & Policy Lockdown:** Blocks silent Store installs, Advertising ID, Cloud Consumer features, Cross-Device Resume, Windows AI analysis, and device companion apps.
    * **`[4]` Purge Bloatware Apps Only:** Uninstalls and deprovisions consumer bloatware packages from current and future profiles.
    * **`[5]` Neutralize Audio & Voice Hooks Only:** Stops and disables Nahimic, intelliGo, and MSI Sound Tune microphone monitors.
-   * **`[6]` Device Metadata Firewall Block:** Blocks `DMRClient.exe` outbound network access and prevents silent hardware app downloads.
+   * **`[6]` Tracking & Metadata Firewall Blocks:** Blocks outbound traffic for `DMRClient.exe`, `CompatTelRunner.exe`, `wsqmcons.exe`, `dmclient.exe`, and `CrossDeviceResume.exe`.
    * **`[7]` Create Safety Backup:** Creates a Windows Restore Point and exports registry keys to `C:\WinSentinel_Backups\`.
 
 ---

@@ -1,7 +1,7 @@
 # Windows 11 Telemetry, Tracking & Bloatware Architecture Guide
 
-> **Document Version:** 1.0.0  
-> **Target OS:** Windows 11 (22H2/23H2/24H2), Windows 10, Windows Server 2022/2025  
+> **Document Version:** 1.0.1  
+> **Target OS:** Windows 11 (22H2/23H2/24H2/25H2+), Windows 10, Windows Server 2022/2025  
 > **Maintainer:** [CROW Innovations](https://github.com/CROWInnovations)  
 > **Sanitization Status:** Verified Clean (Enterprise Generic / No Account Identifiers)
 
@@ -78,25 +78,38 @@ This document details the exact technical mechanics of each tracking vector, inc
 ### Vector 2: Storage Crawlers & Hardware Inventory Scanners
 
 #### 1. Microsoft Compatibility Appraiser (`CompatTelRunner.exe`)
-* **How It Works:** A scheduled task triggered daily or post-update. It crawls storage drives, parses application installation directories, computes executable file hashes, analyzes installed drivers, and transmits a full inventory report to Microsoft to assess OS upgrade compatibility.
-* **Scheduled Task Path:** `\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser`
-* **Related Tasks:** `ProgramDataUpdater`, `StartupAppTask`
+* **How It Works:** A scheduled task triggered daily or post-update. It crawls storage drives, parses application installation directories, computes executable file hashes, analyzes installed drivers, and transmits a full inventory report to Microsoft to assess OS upgrade compatibility. On Windows 11 24H2/25H2+ (Build 26100–26300+), cumulative updates also register `Microsoft Compatibility Appraiser Exp` and `MareBackup` to invoke `CompatTelRunner.exe`.
+* **Scheduled Task Paths:**
+  * `\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser`
+  * `\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser Exp`
+  * `\Microsoft\Windows\Application Experience\MareBackup`
+* **Related Tasks:** `ProgramDataUpdater`, `StartupAppTask`, `PcaPatchDbTask`, `AitAgent`
 * **Binary Location:** `%SystemRoot%\System32\CompatTelRunner.exe`
+* **Firewall Defense:** Outbound block rule `Block-Windows-CompatTelRunner` prevents network uploads even if future OS updates introduce new scheduled task aliases.
 * **Audit / Neutralization Setting:**
   ```powershell
   Disable-ScheduledTask -TaskPath "\Microsoft\Windows\Application Experience\" -TaskName "Microsoft Compatibility Appraiser"
+  Disable-ScheduledTask -TaskPath "\Microsoft\Windows\Application Experience\" -TaskName "Microsoft Compatibility Appraiser Exp"
+  Disable-ScheduledTask -TaskPath "\Microsoft\Windows\Application Experience\" -TaskName "MareBackup"
   Disable-ScheduledTask -TaskPath "\Microsoft\Windows\Application Experience\" -TaskName "ProgramDataUpdater"
   Disable-ScheduledTask -TaskPath "\Microsoft\Windows\Application Experience\" -TaskName "StartupAppTask"
+  Disable-ScheduledTask -TaskPath "\Microsoft\Windows\Application Experience\" -TaskName "PcaPatchDbTask"
   ```
 
-#### 2. Customer Experience Improvement Program (`CEIP` / `wsqmcons.exe`)
-* **How It Works:** Collects hardware interaction telemetry, including every USB peripheral connected to the system (Vendor IDs, Product IDs, connection frequency), and aggregates session metrics.
-* **Scheduled Task Path:** `\Microsoft\Windows\Customer Experience Improvement Program\` (`Consolidator`, `UsbCeip`)
-* **Binary Location:** `%SystemRoot%\System32\wsqmcons.exe`
+#### 2. Customer Experience Improvement Program (`CEIP` / `wsqmcons.exe`) & SIUF Feedback (`dmclient.exe`)
+* **How It Works:** Collects hardware interaction telemetry, including every USB peripheral connected to the system (Vendor IDs, Product IDs, connection frequency), aggregates session metrics, and runs background diagnostic scenario uploads (`dmclient.exe`).
+* **Scheduled Task Paths:**
+  * `\Microsoft\Windows\Customer Experience Improvement Program\` (`Consolidator`, `UsbCeip`)
+  * `\Microsoft\Windows\Feedback\Siuf\` (`DmClient`, `DmClientOnScenarioDownload`)
+  * `\Microsoft\Windows\Autochk\Proxy`
+* **Binary Locations:** `%SystemRoot%\System32\wsqmcons.exe`, `%SystemRoot%\System32\dmclient.exe`
+* **Firewall Defense:** Outbound block rules `Block-Windows-CEIP-wsqmcons` and `Block-Windows-SIUF-DmClient`.
 * **Audit / Neutralization Setting:**
   ```powershell
   Disable-ScheduledTask -TaskPath "\Microsoft\Windows\Customer Experience Improvement Program\" -TaskName "Consolidator"
   Disable-ScheduledTask -TaskPath "\Microsoft\Windows\Customer Experience Improvement Program\" -TaskName "UsbCeip"
+  Disable-ScheduledTask -TaskPath "\Microsoft\Windows\Feedback\Siuf\" -TaskName "DmClient"
+  Disable-ScheduledTask -TaskPath "\Microsoft\Windows\Feedback\Siuf\" -TaskName "DmClientOnScenarioDownload"
   ```
 
 ---
@@ -205,13 +218,15 @@ Modern OEM Windows installations bundle proprietary Audio Processing Objects (AP
 
 ### Vector 7: Cross-Device Synchronization & Browser Background Preloading
 
-#### 1. Phone Link & Cross-Device Host
-* **How It Works:** Synchronizes local SMS, call history, photo galleries, contacts, and active clipboard contents between Windows and paired mobile devices via Microsoft cloud relays.
+#### 1. Phone Link & Cross-Device Resume Host
+* **How It Works:** Synchronizes local SMS, call history, photo galleries, contacts, OneDrive resume state, and active clipboard contents between Windows and paired mobile devices via Microsoft cloud relays. Even after `Microsoft.YourPhone` and `MicrosoftWindows.CrossDevice` are uninstalled, `sihost.exe` can spawn `CrossDeviceResume.exe` unless Cross-Device Resume and Connected Devices Platform (`CDP`) policies are explicitly disabled.
 * **Package Names:** `Microsoft.YourPhone`, `MicrosoftWindows.CrossDevice`
 * **Binary Location:** `%SystemRoot%\SystemApps\MicrosoftWindows.Client.CBS_*\CrossDeviceResume.exe`
-* **Registry Key:** `HKCU\Software\Microsoft\Windows\CurrentVersion\SharedExperiences`
-  * `CdpSessionUserAuthzPolicy = 0`
-  * `RomeSdkChannelUserAuthzPolicy = 0`
+* **Registry & Policy Keys:**
+  * `HKCU\Software\Microsoft\Windows\CurrentVersion\CrossDeviceResume\Configuration` (`IsResumeAllowed = 0`, `IsOneDriveResumeAllowed = 0`)
+  * `HKCU\Software\Microsoft\Windows\CurrentVersion\SharedExperiences` (`CdpSessionUserAuthzPolicy = 0`, `RomeSdkChannelUserAuthzPolicy = 0`)
+  * `HKCU\Software\Microsoft\Windows\CurrentVersion\CDP` (`CdpSessionUserAuthzPolicy = 0`, `RomeSdkChannelUserAuthzPolicy = 0`)
+  * `HKLM\SOFTWARE\Policies\Microsoft\Windows\System` (`EnableCdp = 0`, `EnableMmx = 0`, `PublishUserActivities = 0`, `UploadUserActivities = 0`)
 
 #### 2. Microsoft Edge Startup Boost & AutoLaunch
 * **How It Works:** Launches background Edge browser processes during Windows login before the user ever opens the application. Keeps background extensions active and maintains telemetry sockets.
@@ -227,7 +242,8 @@ Modern OEM Windows installations bundle proprietary Audio Processing Objects (AP
 | **`DiagTrack`** | OS Event Logging | System crashes, app usage, hardware IDs | `v10.events.data.microsoft.com` |
 | **`CompatTelRunner.exe`** | Disk & Driver Scanner | Executable file hashes, installed software, driver versions | Microsoft Compatibility Backend |
 | **`DPS` / `PcaSvc`** | App Crash Monitor | Binary execution logs, hang events, error returns | Microsoft Diagnostics Engine |
-| **`wsqmcons.exe` (CEIP)** | Peripheral Profiling | USB hardware IDs, device connection frequency | Microsoft CEIP Servers |
+| **`wsqmcons.exe` / `dmclient.exe`** | CEIP & SIUF Telemetry | USB hardware IDs, device frequency, diagnostic scenario uploads | Microsoft CEIP / SIUF Servers |
+| **`WindowsAI` Policies** | AI Snapshot & Analysis | Background AI data analysis and snapshot saving (`DisableAIDataAnalysis = 1`) | Local AI / Microsoft Cloud |
 | **`DMRClient.exe`** | Device Metadata Client | Hardware IDs of monitors and peripherals | `dmd.metaservices.microsoft.com` (Pushes OEM Apps) |
 | **`LGMonitorApp` / OEM Apps** | Peripheral Companion | Display metrics, firmware state, monitor serial | LG Electronics / OEM Servers |
 | **`AdvertisingInfo`** | User Ad Profiling | Cross-application behavioral identifier | Microsoft Advertising Network |

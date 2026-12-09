@@ -71,7 +71,7 @@
     Author:       WinSentinel Contributors
     Copyright:    Copyright (C) 2026 CROW Innovations
     License:      GNU General Public License v3.0 (GPL-3.0-or-later)
-    Version:      2.1.0
+    Version:      2.1.1
     Requirements: PowerShell 5.1 or PowerShell 7+ running on Windows 10, 11, or Server.
 #>
 
@@ -296,11 +296,15 @@ function Invoke-SystemBackup {
         "HKLM\SOFTWARE\Policies\Microsoft\WindowsStore",
         "HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Settings",
         "HKLM\SOFTWARE\Policies\Microsoft\Windows\AdvertisingInfo",
+        "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI",
+        "HKLM\SOFTWARE\Policies\Microsoft\Windows\System",
         "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Device Metadata",
         "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching",
         "HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager",
         "HKCU\Software\Microsoft\Windows\CurrentVersion\Search",
         "HKCU\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo",
+        "HKCU\Software\Microsoft\Windows\CurrentVersion\CrossDeviceResume",
+        "HKCU\Software\Microsoft\Windows\CurrentVersion\CDP",
         "HKCU\Software\Microsoft\InputPersonalization",
         "HKCU\System\GameConfigStore"
     )
@@ -346,38 +350,80 @@ function Set-RegistryValueSafe {
 # 4. MODULAR REMEDIATION COMPONENTS
 # ==============================================================================
 
-# Sub-module: Block Device Companion Apps & Metadata Retrieval
+# Helper function for idempotent outbound firewall blocks on tracking binaries
+function Set-OutboundFirewallBlockSafe {
+    param(
+        [string]$DisplayName,
+        [string]$ProgramPath,
+        [string]$Description
+    )
+    try {
+        $existingRule = Get-NetFirewallRule -DisplayName $DisplayName -ErrorAction SilentlyContinue
+        if (-not $existingRule) {
+            New-NetFirewallRule -DisplayName $DisplayName `
+                -Direction Outbound `
+                -Program $ProgramPath `
+                -Action Block `
+                -Profile Any `
+                -Enabled True `
+                -Description $Description -ErrorAction Stop | Out-Null
+            Write-Log -Message "Created outbound firewall block rule: $DisplayName ($ProgramPath)" -Level SUCCESS
+        } else {
+            if ($existingRule.Enabled -ne "True" -or $existingRule.Action -ne "Block") {
+                Set-NetFirewallRule -DisplayName $DisplayName -Enabled True -Action Block -ErrorAction Stop | Out-Null
+                Write-Log -Message "Re-enabled outbound firewall block rule: $DisplayName" -Level SUCCESS
+            } else {
+                Write-Log -Message "Firewall block rule already active: $DisplayName" -Level DEBUG
+            }
+        }
+    } catch {
+        Write-Log -Message "Firewall rule notice [$DisplayName]: $($_.Exception.Message)" -Level WARN
+    }
+}
+
+# Sub-module: Block Device Companion Apps & Core Tracking Binary Outbound Traffic
 function Invoke-BlockCompanionApps {
     [CmdletBinding()]
     param()
 
-    Write-Log -Message "Configuring Device Metadata & Automatic Companion App blocks..." -Level INFO
+    Write-Log -Message "Configuring Device Metadata & Tracking Binary Firewall blocks..." -Level INFO
     
     # 1. Registry Policies
     Set-RegistryValueSafe "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Device Metadata" "PreventDeviceMetadataFromNetwork" 1
+    Set-RegistryValueSafe "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Device Metadata" "PreventDeviceMetadataFromNetwork" 1
     Set-RegistryValueSafe "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Settings" "DisableCoInstallers" 1
     Set-RegistryValueSafe "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching" "DontSearchWindowsUpdate" 1
 
-    # 2. Outbound DMRClient Firewall Rule
-    try {
-        $ruleName = "Block-Windows-Device-Metadata-Retrieval"
-        $existingRule = Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
-        if (-not $existingRule) {
-            New-NetFirewallRule -DisplayName $ruleName `
-                -Direction Outbound `
-                -Program "%SystemRoot%\System32\DMRClient.exe" `
-                -Action Block `
-                -Profile Any `
-                -Description "WinSentinel: Blocks automatic vendor companion app retrieval from Microsoft Store when hardware is connected." -ErrorAction Stop | Out-Null
-            Write-Log -Message "Created outbound firewall block rule for DMRClient.exe" -Level SUCCESS
-        } else {
-            Write-Log -Message "Firewall block rule for DMRClient.exe already active." -Level DEBUG
-        }
-    } catch {
-        Write-Log -Message "Firewall rule configuration notice: $($_.Exception.Message)" -Level WARN
+    # 2. Outbound Firewall Blocks for Device Metadata & OS Telemetry Uploaders
+    Set-OutboundFirewallBlockSafe `
+        -DisplayName "Block-Windows-Device-Metadata-Retrieval" `
+        -ProgramPath "%SystemRoot%\System32\DMRClient.exe" `
+        -Description "WinSentinel: Blocks automatic vendor companion app retrieval from Microsoft Store when hardware is connected."
+
+    Set-OutboundFirewallBlockSafe `
+        -DisplayName "Block-Windows-CompatTelRunner" `
+        -ProgramPath "%SystemRoot%\System32\CompatTelRunner.exe" `
+        -Description "WinSentinel: Blocks Compatibility Appraiser disk/driver inventory scanner outbound uploads."
+
+    Set-OutboundFirewallBlockSafe `
+        -DisplayName "Block-Windows-CEIP-wsqmcons" `
+        -ProgramPath "%SystemRoot%\System32\wsqmcons.exe" `
+        -Description "WinSentinel: Blocks Customer Experience Improvement Program (CEIP) telemetry uploads."
+
+    Set-OutboundFirewallBlockSafe `
+        -DisplayName "Block-Windows-SIUF-DmClient" `
+        -ProgramPath "%SystemRoot%\System32\dmclient.exe" `
+        -Description "WinSentinel: Blocks Windows Feedback/SIUF diagnostic telemetry client outbound uploads."
+
+    $cdrBins = Get-ChildItem -Path "$env:SystemRoot\SystemApps\MicrosoftWindows.Client.CBS_*\CrossDeviceResume.exe" -ErrorAction SilentlyContinue
+    foreach ($cdrBin in $cdrBins) {
+        Set-OutboundFirewallBlockSafe `
+            -DisplayName "Block-Windows-CrossDevice-Resume" `
+            -ProgramPath $cdrBin.FullName `
+            -Description "WinSentinel: Blocks CrossDeviceResume background cloud relay."
     }
 
-    Write-Log -Message "Device companion app retrieval blocked successfully." -Level SUCCESS
+    Write-Log -Message "Device companion app retrieval and tracking binary firewall blocks configured." -Level SUCCESS
 }
 
 # Sub-module: Purge Bloatware (Installed and Provisioned Images)
@@ -525,9 +571,20 @@ function Invoke-BlockFutureBloatware {
     # 5. Microsoft Store Silent Auto-Downloads
     Set-RegistryValueSafe "HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore" "AutoDownload" 2
 
-    # 6. Windows Advertising ID Tracking
+    # 6. Windows Advertising ID, OS DataCollection, SIUF & Windows AI Policies
     Set-RegistryValueSafe "HKCU:\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo" "Enabled" 0
     Set-RegistryValueSafe "HKLM:\SOFTWARE\Policies\Microsoft\Windows\AdvertisingInfo" "DisabledByGroupPolicy" 1
+    Set-RegistryValueSafe "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection" "AllowTelemetry" 0
+    Set-RegistryValueSafe "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection" "DoNotShowFeedbackNotifications" 1
+    Set-RegistryValueSafe "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection" "DisableOneSettingsDownloads" 1
+    Set-RegistryValueSafe "HKCU:\Software\Microsoft\Siuf\Rules" "NumberOfSIUFInPeriod" 0
+    Set-RegistryValueSafe "HKCU:\Software\Microsoft\Siuf\Rules" "PeriodInNanoSeconds" 0
+    Set-RegistryValueSafe "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI" "DisableAIDataAnalysis" 1
+    Set-RegistryValueSafe "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI" "TurnOffSavingSnapshots" 1
+    Set-RegistryValueSafe "HKCU:\Software\Policies\Microsoft\Windows\WindowsAI" "DisableAIDataAnalysis" 1
+    Set-RegistryValueSafe "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search" "BingSearchEnabled" 0
+    Set-RegistryValueSafe "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search" "CortanaConsent" 0
+    Set-RegistryValueSafe "HKCU:\Software\Policies\Microsoft\Windows\Explorer" "DisableSearchBoxSuggestions" 1
 
     # 7. Microsoft Edge Startup Boost & Background Execution
     try {
@@ -552,11 +609,27 @@ function Invoke-BlockFutureBloatware {
         Write-Log -Message "Edge preference configuration notice: $($_.Exception.Message)" -Level DEBUG
     }
 
-    # 8. Phone Link / Cross-Device Background Relay
+    # 8. Phone Link / Cross-Device Resume Background Relay & CDP Lockdown
     try {
-        Get-Process -Name "CrossDeviceResume" -ErrorAction SilentlyContinue | Stop-Process -Force
+        Set-RegistryValueSafe "HKCU:\Software\Microsoft\Windows\CurrentVersion\CrossDeviceResume\Configuration" "IsResumeAllowed" 0
+        Set-RegistryValueSafe "HKCU:\Software\Microsoft\Windows\CurrentVersion\CrossDeviceResume\Configuration" "IsOneDriveResumeAllowed" 0
+        $dynAppsPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\CrossDeviceResume\Configuration\DynamicAppListing"
+        if (Test-Path $dynAppsPath) {
+            Get-ChildItem -Path $dynAppsPath -ErrorAction SilentlyContinue | ForEach-Object {
+                Set-RegistryValueSafe $_.PSPath "IsEnabled" 0
+            }
+        }
         Set-RegistryValueSafe "HKCU:\Software\Microsoft\Windows\CurrentVersion\SharedExperiences" "CdpSessionUserAuthzPolicy" 0
         Set-RegistryValueSafe "HKCU:\Software\Microsoft\Windows\CurrentVersion\SharedExperiences" "RomeSdkChannelUserAuthzPolicy" 0
+        Set-RegistryValueSafe "HKCU:\Software\Microsoft\Windows\CurrentVersion\CDP" "CdpSessionUserAuthzPolicy" 0
+        Set-RegistryValueSafe "HKCU:\Software\Microsoft\Windows\CurrentVersion\CDP" "RomeSdkChannelUserAuthzPolicy" 0
+        Set-RegistryValueSafe "HKCU:\Software\Microsoft\Windows\CurrentVersion\CDP" "NearShareChannelUserAuthzPolicy" 0
+        Set-RegistryValueSafe "HKCU:\Software\Microsoft\Windows\CurrentVersion\CDP" "EnableRemoteLaunchToast" 0
+        Set-RegistryValueSafe "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" "EnableCdp" 0
+        Set-RegistryValueSafe "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" "EnableMmx" 0
+        Set-RegistryValueSafe "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" "PublishUserActivities" 0
+        Set-RegistryValueSafe "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" "UploadUserActivities" 0
+        Get-Process -Name "CrossDeviceResume" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     } catch {
         Write-Log -Message "Cross-Device configuration notice: $($_.Exception.Message)" -Level DEBUG
     }
@@ -607,34 +680,78 @@ function Invoke-SystemAudit {
         }
     }
 
-    # 1. Telemetry Services
-    Add-AuditCheck "OS Telemetry" "Connected User Experiences (DiagTrack)" {
-        $svc = Get-Service -Name "DiagTrack" -ErrorAction SilentlyContinue
-        return (-not $svc -or $svc.Status -ne "Running")
+    # 1. Core Telemetry Services & Policy
+    Add-AuditCheck "OS Telemetry" "Core Telemetry Services & Policy (DiagTrack/DPS/PcaSvc)" {
+        $coreSvcs = @("DiagTrack", "dmwappushservice", "DPS", "PcaSvc")
+        foreach ($sn in $coreSvcs) {
+            $svc = Get-Service -Name $sn -ErrorAction SilentlyContinue
+            if ($svc -and ($svc.Status -eq "Running" -or $svc.StartType -ne "Disabled")) {
+                return $false
+            }
+        }
+        $allowTel = (Get-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection" -Name "AllowTelemetry" -ErrorAction SilentlyContinue).AllowTelemetry
+        return ($allowTel -eq 0)
     }
 
-    # 2. Deep Compatibility Appraiser Task
-    Add-AuditCheck "System Inventory" "Compatibility Appraiser (CompatTelRunner)" {
-        $task = Get-ScheduledTask -TaskPath "\Microsoft\Windows\Application Experience\" -TaskName "Microsoft Compatibility Appraiser" -ErrorAction SilentlyContinue
-        return (-not $task -or $task.State -eq "Disabled")
+    # 2. Deep Compatibility Appraiser & Application Experience Tasks (including Build 26300+ 'Exp' & MareBackup)
+    Add-AuditCheck "System Inventory" "Compatibility Appraiser & AppExp Tasks (CompatTelRunner)" {
+        if (Get-Process -Name "CompatTelRunner" -ErrorAction SilentlyContinue) { return $false }
+        $appExpTasks = @(
+            "Microsoft Compatibility Appraiser",
+            "Microsoft Compatibility Appraiser Exp",
+            "MareBackup",
+            "ProgramDataUpdater",
+            "StartupAppTask",
+            "PcaPatchDbTask",
+            "AitAgent"
+        )
+        foreach ($tn in $appExpTasks) {
+            $task = Get-ScheduledTask -TaskPath "\Microsoft\Windows\Application Experience\" -TaskName $tn -ErrorAction SilentlyContinue
+            if ($task -and $task.State -ne "Disabled") { return $false }
+        }
+        return $true
     }
 
-    # 3. Customer Experience Improvement Program (CEIP)
-    Add-AuditCheck "System Inventory" "CEIP Telemetry Logging (Consolidator)" {
-        $task = Get-ScheduledTask -TaskPath "\Microsoft\Windows\Customer Experience Improvement Program\" -TaskName "Consolidator" -ErrorAction SilentlyContinue
-        return (-not $task -or $task.State -eq "Disabled")
+    # 3. Customer Experience Improvement Program (CEIP) & Feedback SIUF Tasks (wsqmcons / dmclient)
+    Add-AuditCheck "System Inventory" "CEIP & SIUF Telemetry Tasks (wsqmcons / dmclient)" {
+        if (Get-Process -Name "wsqmcons", "dmclient" -ErrorAction SilentlyContinue) { return $false }
+        $ceipAndSiufTasks = @(
+            @("\Microsoft\Windows\Customer Experience Improvement Program\", "Consolidator"),
+            @("\Microsoft\Windows\Customer Experience Improvement Program\", "UsbCeip"),
+            @("\Microsoft\Windows\Feedback\Siuf\", "DmClient"),
+            @("\Microsoft\Windows\Feedback\Siuf\", "DmClientOnScenarioDownload"),
+            @("\Microsoft\Windows\Autochk\", "Proxy")
+        )
+        foreach ($pair in $ceipAndSiufTasks) {
+            $task = Get-ScheduledTask -TaskPath $pair[0] -TaskName $pair[1] -ErrorAction SilentlyContinue
+            if ($task -and $task.State -ne "Disabled") { return $false }
+        }
+        return $true
     }
 
     # 4. Device Metadata & Companion Pushes
     Add-AuditCheck "Device Pushes" "Automatic Device Companion Bloatware" {
-        $val = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Device Metadata" -Name "PreventDeviceMetadataFromNetwork" -ErrorAction SilentlyContinue).PreventDeviceMetadataFromNetwork
-        return ($val -eq 1)
+        $val1 = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Device Metadata" -Name "PreventDeviceMetadataFromNetwork" -ErrorAction SilentlyContinue).PreventDeviceMetadataFromNetwork
+        $val2 = (Get-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Device Metadata" -Name "PreventDeviceMetadataFromNetwork" -ErrorAction SilentlyContinue).PreventDeviceMetadataFromNetwork
+        return ($val1 -eq 1 -and $val2 -eq 1)
     }
 
-    # 5. DMRClient Firewall Rule
-    Add-AuditCheck "Firewall" "Device Metadata Retrieval Firewall Block" {
-        $rule = Get-NetFirewallRule -DisplayName "Block-Windows-Device-Metadata-Retrieval" -ErrorAction SilentlyContinue
-        return ($rule -and $rule.Enabled -eq "True")
+    # 5. Tracking Binary Outbound Firewall Blocks
+    Add-AuditCheck "Firewall" "Tracking Binary Outbound Firewall Blocks" {
+        $requiredRules = @(
+            "Block-Windows-Device-Metadata-Retrieval",
+            "Block-Windows-CompatTelRunner",
+            "Block-Windows-CEIP-wsqmcons",
+            "Block-Windows-SIUF-DmClient"
+        )
+        if (Get-ChildItem -Path "$env:SystemRoot\SystemApps\MicrosoftWindows.Client.CBS_*\CrossDeviceResume.exe" -ErrorAction SilentlyContinue) {
+            $requiredRules += "Block-Windows-CrossDevice-Resume"
+        }
+        foreach ($rn in $requiredRules) {
+            $rule = Get-NetFirewallRule -DisplayName $rn -ErrorAction SilentlyContinue
+            if (-not ($rule -and $rule.Enabled -eq "True" -and $rule.Action -eq "Block")) { return $false }
+        }
+        return $true
     }
 
     # 6. Windows Consumer Features & Promoted Apps
@@ -649,19 +766,35 @@ function Invoke-SystemAudit {
         return ($val -eq 2)
     }
 
-    # 8. Advertising ID Profiling
+    # 8. Advertising ID Profiling (Group Policy + Current User)
     Add-AuditCheck "Ad Profiling" "Windows Advertising ID Policy" {
-        $val = (Get-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Windows\AdvertisingInfo" -Name "DisabledByGroupPolicy" -ErrorAction SilentlyContinue).DisabledByGroupPolicy
-        return ($val -eq 1)
+        $gpVal = (Get-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Windows\AdvertisingInfo" -Name "DisabledByGroupPolicy" -ErrorAction SilentlyContinue).DisabledByGroupPolicy
+        $cuVal = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo" -Name "Enabled" -ErrorAction SilentlyContinue).Enabled
+        return ($gpVal -eq 1 -and $cuVal -eq 0)
     }
 
-    # 9. Contact & Typing Harvesting
-    Add-AuditCheck "Privacy" "Contact & Typing Telemetry Harvesting" {
-        $val = (Get-ItemProperty "HKCU:\Software\Microsoft\InputPersonalization\TrainedDataStore" -Name "HarvestContacts" -ErrorAction SilentlyContinue).HarvestContacts
-        return ($val -eq 0)
+    # 9. Windows AI & Recall Data Analysis Policy
+    Add-AuditCheck "Windows AI" "Windows AI & Snapshot Analysis Lock" {
+        $aiVal = (Get-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI" -Name "DisableAIDataAnalysis" -ErrorAction SilentlyContinue).DisableAIDataAnalysis
+        return ($aiVal -eq 1)
     }
 
-    # 10. GameDVR & Display Hooks (Client OS only)
+    # 10. Cross-Device Resume & CDP Relay
+    Add-AuditCheck "Cross-Device" "Cross-Device Resume & CDP Relay (CrossDeviceResume)" {
+        $proc = Get-Process -Name "CrossDeviceResume" -ErrorAction SilentlyContinue
+        $resumeVal = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\CrossDeviceResume\Configuration" -Name "IsResumeAllowed" -ErrorAction SilentlyContinue).IsResumeAllowed
+        $cdpPolicy = (Get-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" -Name "EnableCdp" -ErrorAction SilentlyContinue).EnableCdp
+        return (-not $proc -and $resumeVal -eq 0 -and $cdpPolicy -eq 0)
+    }
+
+    # 11. Contact, Typing & Bing Search Harvesting
+    Add-AuditCheck "Privacy" "Contact, Typing & Taskbar Search Telemetry" {
+        $harvest = (Get-ItemProperty "HKCU:\Software\Microsoft\InputPersonalization\TrainedDataStore" -Name "HarvestContacts" -ErrorAction SilentlyContinue).HarvestContacts
+        $search = (Get-ItemProperty "HKCU:\Software\Policies\Microsoft\Windows\Explorer" -Name "DisableSearchBoxSuggestions" -ErrorAction SilentlyContinue).DisableSearchBoxSuggestions
+        return ($harvest -eq 0 -and $search -eq 1)
+    }
+
+    # 12. GameDVR & Display Hooks (Client OS only)
     if (-not $osInfo.IsServer) {
         Add-AuditCheck "Display Hooks" "Windows GameDVR Background Capture" {
             $val = (Get-ItemProperty "HKCU:\System\GameConfigStore" -Name "GameDVR_Enabled" -ErrorAction SilentlyContinue).GameDVR_Enabled
@@ -669,15 +802,29 @@ function Invoke-SystemAudit {
         }
     }
 
-    # 11. OEM Audio / Voice Interception Services
+    # 13. OEM Audio / Voice Interception Services
     Add-AuditCheck "Audio Interception" "OEM Voice Processing / Audio Hooks" {
         $nahimic = Get-Service -Name "NahimicService" -ErrorAction SilentlyContinue
         $igo = Get-Service -Name "IgoAudioService" -ErrorAction SilentlyContinue
         $soundTune = Get-Process -Name "SoundTune" -ErrorAction SilentlyContinue
-        return (-not (($nahimic -and $nahimic.Status -eq "Running") -or ($igo -and $igo.Status -eq "Running") -or ($soundTune -ne $null)))
+        $nahimicBad = ($nahimic -and ($nahimic.Status -eq "Running" -or $nahimic.StartType -ne "Disabled"))
+        $igoBad = ($igo -and ($igo.Status -eq "Running" -or $igo.StartType -ne "Disabled"))
+        return (-not ($nahimicBad -or $igoBad -or ($null -ne $soundTune)))
     }
 
-    # 12. Installed Consumer Bloatware
+    # 14. OEM Background Telemetry Services (MSI Center / Foundation)
+    Add-AuditCheck "OEM Telemetry" "OEM System Telemetry Services (MSI Center)" {
+        $msiSvcs = @("MSI_Center_Service", "MSI Foundation Service", "MSI Sendevsvc")
+        foreach ($ms in $msiSvcs) {
+            $svc = Get-Service -Name $ms -ErrorAction SilentlyContinue
+            if ($svc -and ($svc.Status -eq "Running" -or $svc.StartType -ne "Disabled")) {
+                return $false
+            }
+        }
+        return $true
+    }
+
+    # 15. Installed Consumer Bloatware
     Add-AuditCheck "Bloatware" "Staged Consumer Bloatware Check" {
         if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
             $foundAny = $false
@@ -709,7 +856,7 @@ function Invoke-SystemAudit {
         try {
             $reportData = [ordered]@{
                 ToolName        = "WinSentinel Enterprise"
-                Version         = "2.1.0"
+                Version         = "2.1.1"
                 OperatingSystem = $osInfo
                 AuditTimestamp  = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
                 HardeningScore  = "$score%"
@@ -746,14 +893,23 @@ function Invoke-SystemRemediation {
     $osInfo = Get-OperatingSystemInfo
     Write-Log -Message "Starting full system remediation for target: $($osInfo.Caption)" -Level INFO
 
-    # 1. Telemetry Services
-    Write-Log -Message "[1/6] Stopping and disabling core OS telemetry services..." -Level INFO
-    $services = @("DiagTrack", "dmwappushservice", "DPS", "PcaSvc")
+    # 1. Telemetry & OEM Background Services
+    Write-Log -Message "[1/6] Stopping and disabling core OS & OEM telemetry services..." -Level INFO
+    $services = @(
+        "DiagTrack",
+        "dmwappushservice",
+        "DPS",
+        "PcaSvc",
+        "diagnosticshub.standardcollector.service",
+        "MSI_Center_Service",
+        "MSI Foundation Service",
+        "MSI Sendevsvc"
+    )
     foreach ($svcName in $services) {
         try {
             $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
             if ($svc) {
-                if ($svc.Status -eq "Running") {
+                if ($svc.Status -ne "Stopped") {
                     Stop-Service -Name $svcName -Force -ErrorAction Stop
                     Write-Log -Message "Service stopped: $svcName" -Level SUCCESS
                 }
@@ -765,14 +921,47 @@ function Invoke-SystemRemediation {
         }
     }
 
-    # 2. Scheduled Inventory & CEIP Tasks
-    Write-Log -Message "[2/6] Disabling deep system inventory & CEIP scheduled tasks..." -Level INFO
+    # Terminate active telemetry & MSI analytics background processes if still resident
+    $telemetryProcs = @(
+        "CompatTelRunner",
+        "wsqmcons",
+        "dmclient",
+        "CrossDeviceResume",
+        "MSI.CentralServer",
+        "MSI.TerminalServer",
+        "MSI_Central_Service",
+        "MSIAPService",
+        "MSIService"
+    )
+    foreach ($tp in $telemetryProcs) {
+        try {
+            $running = Get-Process -Name $tp -ErrorAction SilentlyContinue
+            if ($running) {
+                Stop-Process -Name $tp -Force -ErrorAction Stop
+                Write-Log -Message "Terminated tracking process: $tp" -Level SUCCESS
+            }
+        } catch {
+            Write-Log -Message "Could not terminate process ${tp}: $($_.Exception.Message)" -Level DEBUG
+        }
+    }
+
+    # 2. Scheduled Inventory, CEIP & SIUF Feedback Tasks
+    Write-Log -Message "[2/6] Disabling deep system inventory, CEIP & SIUF scheduled tasks..." -Level INFO
     $scheduledTasks = @(
         @("\Microsoft\Windows\Application Experience\", "Microsoft Compatibility Appraiser"),
+        @("\Microsoft\Windows\Application Experience\", "Microsoft Compatibility Appraiser Exp"),
+        @("\Microsoft\Windows\Application Experience\", "MareBackup"),
         @("\Microsoft\Windows\Application Experience\", "ProgramDataUpdater"),
         @("\Microsoft\Windows\Application Experience\", "StartupAppTask"),
+        @("\Microsoft\Windows\Application Experience\", "PcaPatchDbTask"),
+        @("\Microsoft\Windows\Application Experience\", "AitAgent"),
         @("\Microsoft\Windows\Customer Experience Improvement Program\", "Consolidator"),
         @("\Microsoft\Windows\Customer Experience Improvement Program\", "UsbCeip"),
+        @("\Microsoft\Windows\Feedback\Siuf\", "DmClient"),
+        @("\Microsoft\Windows\Feedback\Siuf\", "DmClientOnScenarioDownload"),
+        @("\Microsoft\Windows\Autochk\", "Proxy"),
+        @("\Microsoft\Windows\DiskDiagnostic\", "Microsoft-Windows-DiskDiagnosticDataCollector"),
+        @("\Microsoft\Windows\DiskDiagnostic\", "Microsoft-Windows-DiskDiagnosticResolver"),
         @("\Microsoft\Office\", "OfficeTelemetryAgentLogOn2016"),
         @("\Microsoft\Office\", "OfficeTelemetryAgentFallBack2016")
     )
@@ -890,7 +1079,7 @@ Write-Host "Session Privilege Level: $adminStatus`n" -ForegroundColor $adminColo
 Write-Host "Select an operation:" -ForegroundColor White
 Write-Host "  [1] Run Non-Destructive System Audit (Calculates Hardening Score)" -ForegroundColor Cyan
 Write-Host "  [2] Apply Full System Hardening & Bloatware Purge (All Vectors)" -ForegroundColor Cyan
-Write-Host "  [3] Block Future Bloatware, Store Pushes & Device Metadata (Anti-Bloat Lockdown)" -ForegroundColor Cyan
+Write-Host "  [3] Block Future Bloatware, Store Pushes, Ad ID & Device Metadata (Anti-Bloat Lockdown)" -ForegroundColor Cyan
 Write-Host "  [4] Purge Installed & Provisioned Bloatware Apps Only" -ForegroundColor Cyan
 Write-Host "  [5] Neutralize Audio & Microphone Hooks Only (Nahimic / IgoAudio / SoundTune)" -ForegroundColor Cyan
 Write-Host "  [6] Apply Device Metadata & Companion App Firewall Block Only (DMRClient)" -ForegroundColor Cyan
